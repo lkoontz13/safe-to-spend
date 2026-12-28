@@ -1,0 +1,30 @@
+const E=require('./engine.js'),test=require('node:test'),A=require('node:assert');
+let n=0;const id=()=>'i'+(++n);
+function base(){const s=E.empty();s.settings={firstPayday:'2027-01-08',paycheck:200000,startDate:'2027-01-08',startBalance:200000,startPending:0,waitFrom:'2027-01-09'};
+ s.months['2027-01']=[{id:'e',name:'Electric',amount:20000,due:12},{id:'c',name:'Card',amount:40000,due:19}];return s}
+const buy=(s,d,a)=>s.purchases.push({id:id(),date:d,amount:a*100,at:++n});
+const bal=(s,d,a,x)=>s.balances.push({id:id(),date:d,amount:a*100,at:++n,...x});
+const chk=(s,p,a)=>s.income.push({id:id(),date:p,payday:p,amount:a*100,at:++n});
+const J=x=>'2027-01-'+String(x).padStart(2,'0');
+test('1 normal day',()=>{const s=base();buy(s,J(8),40);A.equal(E.compute(s,J(8)).leftToday,6000);A.equal(E.compute(s,J(9)).allowance,10462)});
+test('2 forgotten purchase',()=>{const s=base();bal(s,J(9),1965);const r=E.compute(s,J(9));A.equal(r.lastBalance.change,-3500);A.equal(r.leftPeriod,136500);A.equal(r.allowance,10500)});
+test('3 logged late',()=>{const s=base();bal(s,J(9),1965);buy(s,J(8),35);const r=E.compute(s,J(9));A.equal(r.lastBalance.change,0);A.equal(r.allowance,10500)});
+test('4 pending',()=>{const s=base();buy(s,J(8),60);bal(s,J(9),2000);const r=E.compute(s,J(9));A.equal(r.lastBalance.gap,6000);A.equal(r.tracked,194000);A.equal(r.allowance,10308)});
+test('5 drop holds behind pending',()=>{const s=base();bal(s,J(9),1965);buy(s,J(9),60);bal(s,J(10),1965);const r=E.compute(s,J(10));A.equal(r.leftPeriod,130500);A.equal(r.allowance,10875)});
+test('6 early bill',()=>{const s=base();const p=E.preview(s,J(10),160000,++n);A.equal(p.match.name,'Card');E.setBill(s,'2027-01','c',{paidEarly:J(10)});bal(s,J(10),1600);const r=E.compute(s,J(10));A.equal(r.lastBalance.change,0);A.equal(r.allowance,11667);A.equal(E.compute(s,J(20)).tracked,140000)});
+test('7 skipped mornings',()=>{const s=base();buy(s,J(8),50);bal(s,J(11),1920);const r=E.compute(s,J(11));A.equal(r.lastBalance.change,-3000);A.equal(r.leftPeriod,132000);A.equal(r.allowance,12000)});
+function pay(){const s=base();s.months['2027-01']=[{id:'w',name:'Water',amount:9500,due:3}];buy(s,J(8),1900);return s}
+test('8 payday before deposit, then arrives',()=>{const s=pay();bal(s,J(22),100);let r=E.compute(s,J(22));A.equal(r.lastBalance.change,0);A.equal(r.waiting,J(22));chk(s,J(22),2000);r=E.compute(s,J(22));A.equal(r.tracked,210000);A.equal(r.waiting,null)});
+test('9 paycheck arrived',()=>{const s=pay();chk(s,J(22),2000);const r=E.compute(s,J(22));A.equal(r.leftPeriod,200500);A.equal(r.allowance,14321)});
+test('10 release',()=>{const s=pay();chk(s,J(22),2000);bal(s,J(22),2140);A.ok(E.canRelease(s,J(22)));A.equal(E.compute(s,J(22)).allowance,14321);s.balances[0].declined=true;A.ok(!E.canRelease(s,J(22)));s.balances[0].acceptHigher=true;A.equal(E.compute(s,J(22)).allowance,14607)});
+test('11 bill carry-forward',()=>{const s=E.empty();s.months['2026-12']=[{id:'w',name:'Water',amount:8000,due:3}];const a=m=>E.monthBills(s,m)[0].amount;
+ E.setBill(s,'2027-01','w',{amount:9500});E.setBill(s,'2027-02','w',{amount:7000});const ck=()=>A.deepEqual(['2026-12','2027-01','2027-02','2027-03'].map(a),[8000,9500,7000,7000]);ck();
+ E.startMonths(s,'2027-03-05');ck();E.setBill(s,'2027-01','w',{amount:1});A.deepEqual(['2026-12','2027-01','2027-02','2027-03','2027-04'].map(a),[8000,1,7000,7000,7000])});
+test('11b unstarted month follows, started does not',()=>{const s=E.empty();s.months['2026-12']=[{id:'w',name:'W',amount:8000,due:3,paidEarly:'2026-12-01',skipped:false}];E.setBill(s,'2026-12','w',{amount:9000});A.equal(E.monthBills(s,'2027-01')[0].amount,9000);A.equal(E.monthBills(s,'2027-01')[0].paidEarly,undefined);E.startMonths(s,'2027-01-01');E.setBill(s,'2026-12','w',{amount:1});A.equal(E.monthBills(s,'2027-01')[0].amount,9000)});
+test('12 short month',()=>{A.equal(E.dueDate('2027-02',31),'2027-02-28');A.equal(E.dueDate('2028-02',30),'2028-02-29')});
+test('add, skip, retire',()=>{const s=base();E.setBill(s,'2027-02','n',{name:'New',amount:500,due:5});A.equal(E.monthBills(s,'2027-03').length,3);A.equal(E.monthBills(s,'2027-01').length,2);
+ E.setBill(s,'2027-02','e',{skipped:true});A.ok(!E.monthBills(s,'2027-03')[0].skipped);E.setBill(s,'2027-03','c',{retired:true});A.equal(E.monthBills(s,'2027-04').length,2);E.startMonths(s,'2027-04-02');A.equal(E.monthBills(s,'2027-04').length,2);A.equal(E.monthBills(s,'2027-02').length,3)});
+test('setup: cleared and uncleared bills',()=>{const s=base();s.settings.startDate=J(13);s.months['2027-01'][0].uncleared=true;s.months['2027-01'][1].paidEarly=J(12);const r=E.compute(s,J(13));A.equal(r.tracked,180000);A.equal(r.leftPeriod,180000)});
+test('income logged the same day never causes a drop',()=>{const s=base();bal(s,J(9),2000);s.income.push({id:'x',date:J(9),amount:5000,at:++n});const r=E.compute(s,J(9));A.equal(r.lastBalance.change,0);A.equal(r.tracked,205000)});
+test('paychecks across DST and year end',()=>{const s=base();A.equal(E.period(s,'2027-03-19').start,'2027-03-19');A.equal(E.period(s,'2027-11-12').start,'2027-11-12');A.equal(E.period(s,'2027-01-07').start,'2026-12-25')});
+test('bill beyond this period marked early leaves the balance now',()=>{const s=base();E.setBill(s,'2027-02','e',{paidEarly:J(9)});const r=E.compute(s,J(9));A.equal(r.tracked,180000);A.equal(r.leftPeriod,120000)});
